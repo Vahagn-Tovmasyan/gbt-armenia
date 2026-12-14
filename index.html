@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GB/T Armenia</title>
+<meta name="description" content="Nearest GB/T chargers in Armenia, with power and operator.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0b3d2e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="GB/T">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map" aria-label="Map of GB/T chargers"></div>
+<div id="cross" hidden aria-hidden="true"></div>
+
+<button id="locate" class="round" type="button" aria-label="Find my location">
+  <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+</button>
+
+<main id="sheet">
+  <button id="grip" type="button" aria-label="Expand or collapse the list" aria-expanded="false"><span></span></button>
+  <p id="note" role="status"></p>
+  <section id="detail" hidden></section>
+  <section id="home">
+    <div id="filters" role="group" aria-label="Charger type">
+      <button type="button" data-f="all" aria-pressed="true">All</button>
+      <button type="button" data-f="dc" aria-pressed="false">Fast DC</button>
+      <button type="button" data-f="ac" aria-pressed="false">AC</button>
+      <select id="company" aria-label="Company"><option value="">All companies</option></select>
+      <label><input type="checkbox" id="likely" checked> Include unconfirmed</label>
+    </div>
+    <ol id="list"></ol>
+    <div id="more">
+      <a class="btn" href="https://www.zaryad.am/en/map" target="_blank" rel="noopener">Search more networks on Zaryad.am</a>
+      <button class="btn" id="add" type="button">Add a charger I know</button>
+      <p id="about"></p>
+    </div>
+  </section>
+  <form id="form" hidden>
+    <h2>Add a charger</h2>
+    <p>Move the map until the cross is on the charger.</p>
+    <label>Company<input id="f-op" list="ops" required maxlength="40" autocomplete="off"></label><datalist id="ops"></datalist>
+    <label>Place name<input id="f-name" required maxlength="60" autocomplete="off"></label>
+    <div class="row">
+      <label>Power, kW<input id="f-kw" type="number" inputmode="decimal" min="1" max="1000" step="any" required></label>
+      <label>Type<select id="f-type"><option value="dc">Fast DC</option><option value="ac">AC</option></select></label>
+    </div>
+    <div class="row"><button class="btn" type="button" id="cancel">Cancel</button><button class="btn main" type="submit">Save charger</button></div>
+  </form>
+</main>
+<script src="vendor/maplibre-gl.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
