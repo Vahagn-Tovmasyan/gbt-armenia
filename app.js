@@ -93,10 +93,22 @@ function view(name) {
   $('cross').hidden = name !== 'form';
   $('sheet').scrollTop = 0;
 }
-function tall(on) { document.body.classList.toggle('tall', on); $('grip').setAttribute('aria-expanded', on); }
+const wide = matchMedia('(min-width:800px)');
+let panel = 'mid';
+function setPanel(p) {
+  panel = p;
+  document.body.classList.toggle('low', p === 'low'); document.body.classList.toggle('tall', p === 'tall');
+  document.body.style.removeProperty('--h');
+  $('peek').textContent = !$('detail').hidden ? 'Show station' : !$('form').hidden ? 'Show form' : 'Show chargers';
+  $('grip').setAttribute('aria-expanded', p !== 'low');
+  if (p === 'low') $('sheet').scrollTop = 0;
+}
+// how much of the map the panel will cover, so a charger is centred in the part you can see
+const covered = () => wide.matches || panel === 'low' ? 0 : Math.round(innerHeight * .46);
+const lift = () => [0, -covered() / 2];
 
 function select(s) {
-  open = s.id; follow = false; tall(false);
+  open = s.id; follow = false;
   const app = APPS[s.op], link = app && (IOS ? app.ios : app.android);
   const ll = s.lat + ',' + s.lon;
   const old = !s.mine && Date.now() - new Date(s.checked) > 180 * 864e5;
@@ -128,8 +140,8 @@ function select(s) {
     el('button', { className: 'btn', type: 'button', onclick: back }, 'Back to the list'),
     s.mine ? el('button', { className: 'btn', type: 'button', onclick: () => remove(s) }, 'Remove this charger')
            : el('p', { className: 'fine' }, 'Source: ', s.src === 'app' ? `${s.op} app` : el('a', { href: s.src, target: '_blank', rel: 'noopener' }, new URL(s.src).hostname.replace('www.', '')), `, ${s.checked}`)].filter(Boolean));
-  view('detail'); draw();
-  map.easeTo({ center: [s.lon, s.lat], zoom: Math.max(map.getZoom(), 13) });
+  view('detail'); setPanel('mid'); draw();
+  map.easeTo({ offset: lift(), center: [s.lon, s.lat], zoom: Math.max(map.getZoom(), 13) });
 }
 async function copyId(id, b) {
   let ok = false;
@@ -152,7 +164,7 @@ function frame() {
   const near = shown().map(s => ({ s, d: km(me, s) })).sort((a, b) => a.d - b.d).slice(0, 3);
   const box = new maplibregl.LngLatBounds([me.lon, me.lat], [me.lon, me.lat]);
   near.forEach(({ s }) => box.extend([s.lon, s.lat]));
-  map.fitBounds(box, { padding: 60, maxZoom: 14.5 });
+  map.fitBounds(box, { padding: { top: 90, left: 60, right: 60, bottom: 60 + covered() }, maxZoom: 14.5 });
 }
 function locate() {
   if (!navigator.geolocation) { $('note').textContent = 'This phone does not share its location with the app. Showing Yerevan.'; return; }
@@ -190,12 +202,49 @@ function companies() {
 $('likely').checked = store.get('likely', true);
 $('likely').addEventListener('change', e => { store.set('likely', e.target.checked); draw(); });
 $('locate').addEventListener('click', () => { if (open) back(); locate(); });
-$('grip').addEventListener('click', () => tall(!document.body.classList.contains('tall')));
-$('add').addEventListener('click', () => { tall(false); follow = false; $('form').reset(); view('form'); });
+$('grip').addEventListener('click', () => setPanel(panel === 'mid' ? 'tall' : 'mid'));
+// Drag the panel: by its handle in either direction, or pull anywhere on it down once its content is at the top.
+{
+  const sheet = $('sheet');
+  let t = null;
+  const stops = () => { const H = document.documentElement.clientHeight; return { low: 62, mid: H * .46 + 18, tall: H * .86 }; };
+  sheet.addEventListener('touchstart', e => {
+    t = wide.matches || e.touches.length > 1 ? null : { x: e.touches[0].clientX, y: e.touches[0].clientY, h: sheet.offsetHeight, grip: !!e.target.closest('#grip'), mode: '', trail: [] };
+  }, { passive: true });
+  sheet.addEventListener('touchmove', e => {
+    if (!t) return;
+    const dx = e.touches[0].clientX - t.x, dy = e.touches[0].clientY - t.y;
+    if (!t.mode) {
+      if (Math.abs(dx) + Math.abs(dy) < 4) return;
+      t.mode = t.grip || panel === 'low' || (dy > 0 && dy > Math.abs(dx) && sheet.scrollTop <= 0) ? 'drag' : 'scroll';
+      if (t.mode === 'drag') document.body.classList.add('drag');
+    }
+    if (t.mode !== 'drag') return;
+    e.preventDefault();
+    const s = stops();
+    document.body.style.setProperty('--h', Math.min(s.tall, Math.max(s.low, t.h - dy)) + 'px');
+    t.trail.push([e.timeStamp, e.touches[0].clientY]); if (t.trail.length > 6) t.trail.shift();
+  }, { passive: false });
+  const end = e => {
+    if (t && t.mode === 'drag') {
+      const s = stops(), h = sheet.offsetHeight, a = t.trail[0], b = t.trail[t.trail.length - 1];
+      const still = !b || e.timeStamp - b[0] > 120, v = still || b[0] === a[0] ? 0 : (b[1] - a[1]) / (b[0] - a[0]);   // px per ms, down is positive
+      const names = ['low', 'mid', 'tall'];
+      let to = names.reduce((p, n) => Math.abs(s[n] - h) < Math.abs(s[p] - h) ? n : p);
+      if (v > .35) to = [...names].reverse().find(n => s[n] < h) || 'low';
+      if (v < -.35) to = names.find(n => s[n] > h) || 'tall';
+      document.body.classList.remove('drag'); setPanel(to);
+    }
+    t = null;
+  };
+  sheet.addEventListener('touchend', end); sheet.addEventListener('touchcancel', end);
+}
+$('add').addEventListener('click', () => { follow = false; $('form').reset(); view('form'); setPanel('mid'); });
 $('cancel').addEventListener('click', () => view('home'));
 $('form').addEventListener('submit', e => {
   e.preventDefault();
-  const c = map.getCenter(), type = $('f-type').value, kw = Number($('f-kw').value);
+  const m = $('map').getBoundingClientRect(), k = $('cross').getBoundingClientRect();
+  const c = map.unproject([k.left + k.width / 2 - m.left, k.top + k.height / 2 - m.top]), type = $('f-type').value, kw = Number($('f-kw').value);
   const s = { id: 'mine-' + Date.now(), mine: true, op: $('f-op').value.trim(), name: $('f-name').value.trim(), addr: 'Added by you', lat: c.lat, lon: c.lng, dc: 0, ac: 0, nDc: 0, nAc: 0, gbt: 'yes' };
   if (!s.op || !s.name) return;
   s[type] = kw; mine.push(s); company = ''; companies();
@@ -211,5 +260,6 @@ fetch('stations.json').then(r => { if (!r.ok) throw new Error(r.status); return 
   $('about').textContent = `${sure} locations with GB/T or a GB/T adapter, plus ${listed.length - sure} where GB/T is not confirmed. List updated ${built}. It does not show whether a charger is free right now. Station data: EVAN, EVUP, EnerGo, Electro Am, Team Energy, iCharge, Open Charge Map and © OpenStreetMap contributors.`;
   draw(); if (me) frame();
 }).catch(() => { $('note').textContent = 'The charger list did not load. Check your connection and open the app again.'; });
+map.easeTo({ center: [YEREVAN.lon, YEREVAN.lat], offset: lift(), duration: 0 });
 locate();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
