@@ -117,6 +117,9 @@ function select(s) {
     s.gbt === 'adapter' && el('p', { className: 'warn' }, 'No GB/T cable here: the company says an adapter is available. The power shown is for its Type 2 plug.'),
     s.approx && el('p', { className: 'warn' }, `This pin is approximate and can be up to about 1 km off. Get the exact spot from the ${s.op} app before you go.`),
     old && el('p', { className: 'warn' }, `This entry was last checked in ${s.checked.slice(0, 4)}, so it may have changed.`),
+    s.ids && el('div', { className: 'ids' }, el('p', {}, `Copy an ID, then paste it into the search box in the ${s.op} app.`),
+      ...s.ids.slice().sort((a, b) => parseInt(b[1]) - parseInt(a[1])).map(([id, kw]) => el('button', { type: 'button', onclick: e => copyId(id, e.currentTarget) },
+        el('b', {}, 'ID ' + id), el('span', {}, kw.replace(/x(\d)/g, ' kW × $1').replace('+', ' + ') + (/x/.test(kw) ? '' : ' kW')), el('i', {}, 'Copy')))),
     link ? el('a', { className: 'btn main', href: link, target: '_blank', rel: 'noopener' }, `Check it in the ${s.op} app`)
          : el('p', { className: 'fine' }, `Open the ${s.op} app to check whether it is free.`),
     el('div', { className: 'row' },
@@ -127,6 +130,16 @@ function select(s) {
            : el('p', { className: 'fine' }, 'Source: ', s.src === 'app' ? `${s.op} app` : el('a', { href: s.src, target: '_blank', rel: 'noopener' }, new URL(s.src).hostname.replace('www.', '')), `, ${s.checked}`)].filter(Boolean));
   view('detail'); draw();
   map.easeTo({ center: [s.lon, s.lat], zoom: Math.max(map.getZoom(), 13) });
+}
+async function copyId(id, b) {
+  let ok = false;
+  try { await navigator.clipboard.writeText(id); ok = true; } catch { /* older phones: use the hidden-field way below */ }
+  if (!ok) {
+    const t = el('textarea', { value: id, readOnly: true }); t.style.cssText = 'position:fixed;top:0;opacity:0';
+    document.body.append(t); t.select(); ok = document.execCommand('copy'); t.remove();
+  }
+  for (const o of b.parentNode.querySelectorAll('i')) o.textContent = 'Copy';
+  b.querySelector('i').textContent = ok ? 'Copied' : 'Copy failed';
 }
 function back() { open = null; view('home'); draw(); }
 function remove(s) {

@@ -101,6 +101,8 @@ def company_apps():
         for name, addr, la, lo, dc, ac, n_dc, n_ac, flag, *mix in (d["stations"] if isinstance(d, dict) else []):
             s = st(op, name, addr, la, lo, dc, ac, n_dc, n_ac,
                    checked=d["checked"], src="app")
+            if name in d.get("ids", {}):   # "4425:200 3204:60+7" = the company's charger ID and its GB/T kW
+                s["ids"] = [c.split(":") for c in d["ids"][name].split()]
             if "speed" in d:   # every GB/T plug is fast (dc) or slow (ac), kW not listed
                 s["speed"] = d["speed"]
             if flag:
