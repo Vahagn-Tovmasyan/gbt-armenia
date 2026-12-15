@@ -1,4 +1,5 @@
 'use strict';
+const VERSION = 10;   // keep in step with CACHE in sw.js
 const $ = id => document.getElementById(id);
 const YEREVAN = { lat: 40.1792, lon: 44.4991 };
 const APPS = {
@@ -11,13 +12,16 @@ const APPS = {
   'iCharge': { ios: 'https://apps.apple.com/am/app/icharge-energy/id6746112042', android: 'https://play.google.com/store/apps/details?id=am.icharge.app' },
   'EVAN': { ios: 'https://apps.apple.com/am/app/id6444500388', android: 'https://play.google.com/store/apps/details?id=com.evan.evan' },
 };
+// On an iPhone a web app can open another app only through a shortcut the person makes once in Apple's Shortcuts app.
+const SHORTCUT = op => 'Open ' + op;
+const runShortcut = (op, id) => 'shortcuts://run-shortcut?name=' + encodeURIComponent(SHORTCUT(op)) + (id ? '&input=text&text=' + encodeURIComponent(id) : '');
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
 };
 
-let listed = [], mine = store.get('mine', []), built = '';
+let listed = [], mine = store.get('mine', []), built = '', made = new Set(store.get('shortcuts', [])), stale = false, before = 'home';
 let me = null, filter = store.get('filter', 'all'), company = store.get('company', ''), open = null, watch = null, follow = false;
 const pins = new Map();
 let meMarker = null;
@@ -89,7 +93,8 @@ function draw() {
 }
 
 function view(name) {
-  for (const id of ['home', 'detail', 'form']) $(id).hidden = id !== name;
+  for (const id of ['home', 'detail', 'form', 'setup']) $(id).hidden = id !== name;
+  if (name === 'home' && stale) location.reload();
   $('cross').hidden = name !== 'form';
   $('sheet').scrollTop = 0;
 }
@@ -99,7 +104,7 @@ function setPanel(p) {
   panel = p;
   document.body.classList.toggle('low', p === 'low'); document.body.classList.toggle('tall', p === 'tall');
   document.body.style.removeProperty('--h');
-  $('peek').textContent = !$('detail').hidden ? 'Show station' : !$('form').hidden ? 'Show form' : 'Show chargers';
+  $('peek').textContent = !$('detail').hidden ? 'Show station' : !$('form').hidden ? 'Show form' : !$('setup').hidden ? 'Show setup' : 'Show chargers';
   $('grip').setAttribute('aria-expanded', p !== 'low');
   if (p === 'low') $('sheet').scrollTop = 0;
 }
@@ -110,6 +115,8 @@ const lift = () => [0, -covered() / 2];
 function select(s) {
   open = s.id; follow = false;
   const app = APPS[s.op], link = app && (IOS ? app.ios : app.android);
+  const oneTap = IOS && app?.ios?.includes('apps.apple.com'), quick = oneTap && made.has(s.op);
+  const ids = s.ids && s.ids.slice().sort((a, b) => parseInt(b[1]) - parseInt(a[1]));
   const ll = s.lat + ',' + s.lon;
   const old = !s.mine && Date.now() - new Date(s.checked) > 180 * 864e5;
   $('detail').replaceChildren(...[
@@ -129,11 +136,16 @@ function select(s) {
     s.gbt === 'adapter' && el('p', { className: 'warn' }, 'No GB/T cable here: the company says an adapter is available. The power shown is for its Type 2 plug.'),
     s.approx && el('p', { className: 'warn' }, `This pin is approximate and can be up to about 1 km off. Get the exact spot from the ${s.op} app before you go.`),
     old && el('p', { className: 'warn' }, `This entry was last checked in ${s.checked.slice(0, 4)}, so it may have changed.`),
-    s.ids && el('div', { className: 'ids' }, el('p', {}, `Copy an ID, then paste it into the search box in the ${s.op} app.`),
-      ...s.ids.slice().sort((a, b) => parseInt(b[1]) - parseInt(a[1])).map(([id, kw]) => el('button', { type: 'button', onclick: e => copyId(id, e.currentTarget) },
-        el('b', {}, 'ID ' + id), el('span', {}, kw.replace(/x(\d)/g, ' kW × $1').replace('+', ' + ') + (/x/.test(kw) ? '' : ' kW')), el('i', {}, 'Copy')))),
-    link ? el('a', { className: 'btn main', href: link, target: '_blank', rel: 'noopener' }, `Check it in the ${s.op} app`)
-         : el('p', { className: 'fine' }, `Open the ${s.op} app to check whether it is free.`),
+    ids && el('div', { className: 'ids' }, el('p', {}, quick ? `Tap Open to copy that ID and open the ${s.op} app, then paste it into its search box.`
+        : `Copy an ID, then paste it into the search box in the ${s.op} app.`),
+      ...ids.map(([id, kw]) => el('div', { className: 'r' },
+        el('button', { type: 'button', onclick: e => copyId(id, e.currentTarget) },
+          el('b', {}, 'ID ' + id), el('span', {}, kw.replace(/x(\d)/g, ' kW × $1').replace('+', ' + ') + (/x/.test(kw) ? '' : ' kW')), el('i', {}, 'Copy')),
+        quick && el('a', { href: runShortcut(s.op, id) }, 'Open')))),
+    quick ? el('a', { className: 'btn main', href: runShortcut(s.op, ids && ids[0][0]) }, ids ? `Open the ${s.op} app and copy ID ${ids[0][0]}` : `Open the ${s.op} app`)
+      : link ? el('a', { className: 'btn main', href: link, target: '_blank', rel: 'noopener' }, `Check it in the ${s.op} app`)
+      : el('p', { className: 'fine' }, `Open the ${s.op} app to check whether it is free.`),
+    oneTap && el('button', { className: 'link', type: 'button', onclick: () => setup(s.op) }, quick ? `One-tap setup for ${s.op}` : `Make this button open the ${s.op} app directly`),
     el('div', { className: 'row' },
       el('a', { className: 'btn', href: `https://www.google.com/maps/dir/?api=1&destination=${ll}&travelmode=driving`, target: '_blank', rel: 'noopener' }, 'Google Maps'),
       el('a', { className: 'btn', href: `https://yandex.com/maps/?rtext=~${ll}&rtt=auto`, target: '_blank', rel: 'noopener' }, 'Yandex Maps')),
@@ -150,10 +162,42 @@ async function copyId(id, b) {
     const t = el('textarea', { value: id, readOnly: true }); t.style.cssText = 'position:fixed;top:0;opacity:0';
     document.body.append(t); t.select(); ok = document.execCommand('copy'); t.remove();
   }
-  for (const o of b.parentNode.querySelectorAll('i')) o.textContent = 'Copy';
+  for (const o of b.closest('.ids').querySelectorAll('i')) o.textContent = 'Copy';
   b.querySelector('i').textContent = ok ? 'Copied' : 'Copy failed';
 }
 function back() { open = null; view('home'); draw(); }
+// Steps to make the shortcut that the one-tap buttons run, for one company at a time
+function setup(op) {
+  if ($('setup').hidden) before = $('detail').hidden ? 'home' : 'detail';
+  const name = SHORTCUT(op), withId = listed.some(s => s.op === op && s.ids);
+  const ops = Object.keys(APPS).filter(o => APPS[o].ios.includes('apps.apple.com') && all().some(s => s.op === o));
+  const box = el('input', { type: 'checkbox', checked: made.has(op), onchange: e => {
+    e.target.checked ? made.add(op) : made.delete(op); store.set('shortcuts', [...made]); setup(op);
+  } });
+  $('setup').replaceChildren(
+    el('h2', {}, `Open ${op} in one tap`),
+    el('p', {}, `An iPhone only lets a web app open another app through a shortcut you make once in Apple’s Shortcuts app. It takes about a minute.`),
+    el('ol', {},
+      el('li', {}, 'Open the ', el('b', {}, 'Shortcuts'), ' app and tap ', el('b', {}, '+'), ' to make a new shortcut.'),
+      el('li', {}, 'Tap its name at the top, choose ', el('b', {}, 'Rename'), ' and type exactly ', el('b', {}, name), '. ',
+        el('button', { className: 'link', type: 'button', onclick: e => copyText(name, e.currentTarget) }, 'Copy the name')),
+      withId && el('li', {}, 'Tap ', el('b', {}, 'Search Actions'), ', find ', el('b', {}, 'Copy to Clipboard'), ' and add it. Tap the blue word in it and choose ', el('b', {}, 'Shortcut Input'), '.'),
+      el('li', {}, 'Find ', el('b', {}, 'Open App'), ', add it, tap ', el('b', {}, 'App'), ' and choose ', el('b', {}, op), '.'),
+      el('li', {}, 'Tap ', el('b', {}, 'Done'), '.')),
+    el('a', { className: 'btn', href: runShortcut(op) }, 'Test it'),
+    el('label', { className: 'check' }, box, ` I made the “${name}” shortcut. Use it for ${op} stations.`),
+    el('p', { className: 'fine' }, `Shortcuts appears for a moment before ${op} opens. If your iPhone says the shortcut can’t be found, check that the name matches exactly, or untick the box to go back to the App Store button.`),
+    el('h3', {}, 'Other companies'),
+    ...ops.filter(o => o !== op).map(o => el('button', { className: 'btn', type: 'button', onclick: () => setup(o) }, o + (made.has(o) ? ', set up' : ''))),
+    el('button', { className: 'btn', type: 'button', onclick: () => {
+      const s = before === 'detail' && all().find(x => x.id === open);
+      s ? select(s) : back();
+    } }, 'Back'));
+  view('setup'); setPanel('tall');
+}
+async function copyText(t, b) {
+  try { await navigator.clipboard.writeText(t); b.textContent = 'Copied'; } catch { b.textContent = 'Copy failed'; }
+}
 function remove(s) {
   mine = mine.filter(x => x.id !== s.id); store.set('mine', mine); companies(); back();
   $('note').replaceChildren(`Removed ${s.name}. `, el('button', { type: 'button', className: 'btn', onclick: () => { mine.push(s); store.set('mine', mine); $('note').textContent = ''; companies(); draw(); } }, 'Undo'));
@@ -215,7 +259,11 @@ $('grip').addEventListener('click', () => setPanel(panel === 'mid' ? 'tall' : 'm
     if (!t) return;
     const dx = e.touches[0].clientX - t.x, dy = e.touches[0].clientY - t.y;
     if (!t.mode) {
-      if (Math.abs(dx) + Math.abs(dy) < 4) return;
+      if (Math.abs(dx) + Math.abs(dy) < 4) {
+        // claim the gesture early, or the iPhone starts scrolling and the panel can no longer follow the finger
+        if (t.grip || panel === 'low' || (dy > 0 && sheet.scrollTop <= 0)) e.preventDefault();
+        return;
+      }
       t.mode = t.grip || panel === 'low' || (dy > 0 && dy > Math.abs(dx) && sheet.scrollTop <= 0) ? 'drag' : 'scroll';
       if (t.mode === 'drag') document.body.classList.add('drag');
     }
@@ -257,9 +305,22 @@ $('ops').append(...Object.keys(APPS).map(o => el('option', { value: o })));
 fetch('stations.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(d => {
   listed = d.stations; built = d.built; companies();
   const sure = listed.filter(s => s.gbt !== 'likely').length;
-  $('about').textContent = `${sure} locations with GB/T or a GB/T adapter, plus ${listed.length - sure} where GB/T is not confirmed. List updated ${built}. It does not show whether a charger is free right now. Station data: EVAN, EVUP, EnerGo, Electro Am, Team Energy, iCharge, Open Charge Map and © OpenStreetMap contributors.`;
+  $('about').textContent = `${sure} locations with GB/T or a GB/T adapter, plus ${listed.length - sure} where GB/T is not confirmed. List updated ${built}, app version ${VERSION}. It does not show whether a charger is free right now. Station data: EVAN, EVUP, EnerGo, Electro Am, Team Energy, iCharge, Open Charge Map and © OpenStreetMap contributors.`;
   draw(); if (me) frame();
 }).catch(() => { $('note').textContent = 'The charger list did not load. Check your connection and open the app again.'; });
 map.easeTo({ center: [YEREVAN.lon, YEREVAN.lat], offset: lift(), duration: 0 });
 locate();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+$('one-tap').hidden = !IOS;
+$('one-tap').addEventListener('click', () => setup('EVAN'));
+if ('serviceWorker' in navigator) {
+  // When a new version takes over, reload as soon as the person is back on the list, so changes show without waiting.
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!had) return;
+    stale = true;
+    if (!$('home').hidden && !open) location.reload();
+  });
+  navigator.serviceWorker.register('sw.js').then(r => {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => {}); });   // a home-screen app can stay open for days
+  }).catch(() => {});
+}
